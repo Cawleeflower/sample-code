@@ -88,11 +88,28 @@
                 <button onclick="nextMonth()">Next &#9654;</button>
                 <button onclick="goToToday()">Today</button>
             </div>
+            <div id="calendar-actions-bar">
+                <button onclick="deleteAllEventsFromCalendar()">Delete All Visible Events</button>
+                <button onclick="deleteEventsByDateRange()">Delete By Date Range</button>
+                <button onclick="deletePastEvents()">Delete Past Events</button>
+                <button onclick="deleteEventsByTypeFromCalendar()">Delete By Type</button>
+                <input type="text" id="calendar-delete-search" placeholder="Search events to delete...">
+                <button onclick="deleteEventsBySearchFromCalendar()">Search & Delete</button>
+            </div>
             <div id="calendar-grid"></div>
             <div id="day-detail" style="display:none">
                 <h3 id="day-detail-title"></h3>
                 <div id="day-events-list"></div>
+                <div id="day-detail-actions">
+                    <button onclick="deleteAllEventsOnSelectedDay()">Delete All Events This Day</button>
+                    <button onclick="deleteAndCloseDetail()">Delete All & Close</button>
+                </div>
                 <button onclick="closeDayDetail()">Close</button>
+            </div>
+            <div id="calendar-delete-confirm" style="display:none">
+                <p id="confirm-delete-message"></p>
+                <button onclick="confirmCalendarDelete()">Yes, Delete</button>
+                <button onclick="cancelCalendarDelete()">Cancel</button>
             </div>
         </div>
 

@@ -280,6 +280,120 @@ h1 {
     text-align: center;
 }
 
+/* BAD: Same button style AGAIN for calendar actions bar */
+#calendar-actions-bar {
+    display: flex;
+    gap: 8px;
+    margin-bottom: 15px;
+    flex-wrap: wrap;
+    padding: 10px;
+    background: #fdecea;
+    border-radius: 4px;
+    border: 1px solid #e74c3c;
+}
+
+#calendar-actions-bar button {
+    padding: 10px 20px;
+    margin: 0 5px;
+    border: none;
+    background: #e74c3c;
+    color: white;
+    cursor: pointer;
+    border-radius: 4px;
+    font-size: 14px;
+}
+
+#calendar-actions-bar button:hover {
+    background: #c0392b;
+}
+
+#calendar-actions-bar input {
+    padding: 10px;
+    border: 1px solid #ddd;
+    border-radius: 4px;
+    font-size: 14px;
+}
+
+/* BAD: Same button style AGAIN for day detail actions */
+#day-detail-actions {
+    display: flex;
+    gap: 8px;
+    margin: 10px 0;
+}
+
+#day-detail-actions button {
+    padding: 10px 20px;
+    margin: 0 5px;
+    border: none;
+    background: #e74c3c;
+    color: white;
+    cursor: pointer;
+    border-radius: 4px;
+    font-size: 14px;
+}
+
+#day-detail-actions button:hover {
+    background: #c0392b;
+}
+
+/* BAD: Same button style AGAIN for confirm dialog */
+#calendar-delete-confirm {
+    padding: 20px;
+    margin-top: 15px;
+    background: #fff3cd;
+    border: 2px solid #ffc107;
+    border-radius: 4px;
+    text-align: center;
+}
+
+#calendar-delete-confirm p {
+    font-size: 16px;
+    font-weight: bold;
+    color: #856404;
+    margin-bottom: 15px;
+}
+
+#calendar-delete-confirm button {
+    padding: 10px 20px;
+    margin: 0 5px;
+    border: none;
+    background: #e74c3c;
+    color: white;
+    cursor: pointer;
+    border-radius: 4px;
+    font-size: 14px;
+}
+
+#calendar-delete-confirm button:hover {
+    background: #c0392b;
+}
+
+#calendar-delete-confirm button:last-child {
+    background: #6c757d;
+}
+
+#calendar-delete-confirm button:last-child:hover {
+    background: #5a6268;
+}
+
+.calendar-day .day-event-delete-btn {
+    display: inline-block;
+    background: #e74c3c;
+    color: white;
+    border: none;
+    border-radius: 2px;
+    font-size: 8px;
+    padding: 0 3px;
+    cursor: pointer;
+    margin-left: 2px;
+    line-height: 14px;
+    vertical-align: middle;
+}
+
+.calendar-day .day-event-delete-btn:hover {
+    background: #c0392b;
+}
+
 #calendar-grid {
     display: grid;
     grid-template-columns: repeat(7, 1fr);

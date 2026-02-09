@@ -20,6 +20,10 @@ var autoSaveInterval = null;
 var searchDebounceTimer = null;
 var lastRenderTime = 0;
 var totalRenderCount = 0;
+var calendarDeleteMode = false;
+var calendarDeleteSelectedIds = [];
+var _tempDeleteBuffer = [];
+var _deleteAnimationTimer = null;
 
 // BUG: This loads on every page load and parses JSON even if empty
 // Also no try-catch so corrupt localStorage will crash the app
@@ -661,7 +665,8 @@ function renderCalendar() {
         // BAD: Duplicate events can appear due to recurring logic above
         for (var e = 0; e < dayEvents.length; e++) {
             if (e < 3) { // Only show first 3
-                dayHtml += '<div class="day-event" style="background:' + dayEvents[e].color + '">' + dayEvents[e].title + '</div>';
+                // BAD: Adding inline onclick with event id directly in the string - XSS and terrible pattern
+                dayHtml += '<div class="day-event" style="background:' + dayEvents[e].color + '">' + dayEvents[e].title + '<button class="day-event-delete-btn" onclick="event.stopPropagation();deleteEventFromCalendarDay(' + dayEvents[e].id + ',' + day + ',' + currentMonth + ',' + currentYear + ')">X</button></div>';
             }
         }
         if (dayEvents.length > 3) {
@@ -723,6 +728,12 @@ function showDayDetail(day, month, year, dayEvents) {
 
     // BAD: Loop through ALL events AGAIN to find ones for this day
     // (we already had dayEvents parameter but ignore it partially)
+    // BAD: Store selected day globally for the delete buttons to use
+    window._selectedDetailDay = day;
+    window._selectedDetailMonth = month;
+    window._selectedDetailYear = year;
+    window._selectedDetailDateStr = dateStr;
+
     for (var i = 0; i < events.length; i++) {
         if (events[i].date == dateStr) {
             var div = document.createElement('div');
@@ -730,10 +741,15 @@ function showDayDetail(day, month, year, dayEvents) {
             div.style.marginBottom = '5px';
             div.style.borderLeft = '4px solid ' + events[i].color;
             div.style.background = '#f9f9f9';
+            div.style.display = 'flex';
+            div.style.justifyContent = 'space-between';
+            div.style.alignItems = 'center';
             // BAD: Inline styles instead of classes
-            div.innerHTML = '<strong>' + events[i].title + '</strong><br>' +
+            // BAD: innerHTML with delete button using global function and event id
+            div.innerHTML = '<div><strong>' + events[i].title + '</strong><br>' +
                 '<small>' + events[i].startTime + ' - ' + events[i].endTime + '</small><br>' +
-                '<small>' + events[i].description + '</small>';
+                '<small>' + events[i].description + '</small></div>' +
+                '<button style="padding:6px 12px;border:none;background:#e74c3c;color:white;cursor:pointer;border-radius:4px;font-size:12px;" onclick="deleteEventFromDayDetail(' + events[i].id + ')">Delete</button>';
             list.appendChild(div);
         }
     }
@@ -1291,6 +1307,593 @@ function importTasks(csvString) {
     saveData();
     renderTasks();
 }
+
+// ============================================================
+// CALENDAR EVENT DELETION FUNCTIONS
+// Terrible code: duplicated logic, global mutable state,
+// no error handling, hidden bugs, spaghetti flow
+// ============================================================
+
+// BAD: More global state for the confirmation dialog
+var pendingDeleteAction = null;
+var pendingDeleteEventIds = [];
+var pendingDeleteCallback = null;
+var calendarDeleteHistory = [];
+var deleteConfirmationCount = 0;
+var isDeleteInProgress = false;
+var lastDeletedEvents = [];
+var deleteBatchSize = 0;
+var deleteErrorCount = 0;
+
+// Delete a single event by clicking the "X" button on a calendar day cell
+function deleteEventFromCalendarDay(eventId, day, month, year) {
+    // BAD: Same find-by-id loop duplicated from removeEvent, removeTask, editTask, etc.
+    var foundEvent = null;
+    var foundIndex = -1;
+    for (var i = 0; i < events.length; i++) {
+        if (events[i].id == eventId) {
+            foundEvent = events[i];
+            foundIndex = i;
+        }
+        // BUG: Doesn't break after finding - iterates through ALL events
+    }
+
+    if (foundEvent == null) {
+        showNotification('Event not found in calendar!', 'error');
+        console.log('ERROR: Event not found with id: ' + eventId);
+        return;
+    }
+
+    // BAD: Using confirm() - terrible UX, blocks the thread
+    var userConfirmed = confirm('Are you sure you want to delete "' + foundEvent.title + '" from the calendar?');
+
+    if (userConfirmed) {
+        // BAD: Save entire events array to history before every single delete
+        calendarDeleteHistory.push(JSON.parse(JSON.stringify(events)));
+        lastDeletedEvents.push(JSON.parse(JSON.stringify(foundEvent)));
+
+        // BAD: Find the index AGAIN even though we already found it above
+        for (var i = 0; i < events.length; i++) {
+            if (events[i].id == eventId) {
+                events.splice(i, 1);
+                break; // At least this one breaks, but we already had the index...
+            }
+        }
+
+        saveData();
+        // BAD: Save additional "delete log" to localStorage
+        localStorage.setItem('lastDeletedEventId', eventId);
+        localStorage.setItem('lastDeletedEventTitle', foundEvent.title);
+        localStorage.setItem('lastDeletedEventDate', foundEvent.date);
+        localStorage.setItem('deleteCount', (parseInt(localStorage.getItem('deleteCount') || '0') + 1).toString());
+
+        renderCalendar();
+        renderEvents();
+        renderTasks(); // BAD: Why re-render tasks when deleting an event?
+
+        showNotification('Event "' + foundEvent.title + '" deleted from calendar!', 'success');
+        console.log('Deleted event from calendar day: ' + foundEvent.title);
+        console.log('Day: ' + day + ', Month: ' + month + ', Year: ' + year);
+        console.log('Remaining events: ' + events.length);
+    } else {
+        showNotification('Delete cancelled.', 'warning');
+        console.log('User cancelled delete for event: ' + foundEvent.title);
+    }
+}
+
+// Delete a single event from the day detail panel
+function deleteEventFromDayDetail(eventId) {
+    // BAD: EXACT same logic as deleteEventFromCalendarDay - copy-pasted
+    var foundEvent = null;
+    var foundIndex = -1;
+    for (var i = 0; i < events.length; i++) {
+        if (events[i].id == eventId) {
+            foundEvent = events[i];
+            foundIndex = i;
+        }
+    }
+
+    if (foundEvent == null) {
+        showNotification('Event not found!', 'error');
+        return;
+    }
+
+    // BAD: Another confirm() call
+    var userConfirmed = confirm('Delete "' + foundEvent.title + '" from this day?');
+
+    if (userConfirmed) {
+        calendarDeleteHistory.push(JSON.parse(JSON.stringify(events)));
+        lastDeletedEvents.push(JSON.parse(JSON.stringify(foundEvent)));
+
+        // BAD: Find index AGAIN
+        for (var i = 0; i < events.length; i++) {
+            if (events[i].id == eventId) {
+                events.splice(i, 1);
+                break;
+            }
+        }
+
+        saveData();
+
+        // BAD: Re-render EVERYTHING
+        renderCalendar();
+        renderEvents();
+        renderTasks();
+
+        // BAD: Re-open the day detail with stale global state
+        // BUG: Uses window globals that may be outdated if month changed
+        showDayDetail(window._selectedDetailDay, window._selectedDetailMonth, window._selectedDetailYear, []);
+
+        showNotification('Event deleted!', 'success');
+    }
+}
+
+// Delete ALL events on the currently selected day in detail view
+function deleteAllEventsOnSelectedDay() {
+    var dateStr = window._selectedDetailDateStr;
+
+    if (dateStr == null || dateStr == undefined || dateStr == '') {
+        showNotification('No day selected!', 'error');
+        return;
+    }
+
+    // BAD: Count events first by looping, then loop AGAIN to delete
+    var count = 0;
+    for (var i = 0; i < events.length; i++) {
+        if (events[i].date == dateStr) {
+            count++;
+        }
+    }
+
+    if (count == 0) {
+        showNotification('No events to delete on this day!', 'warning');
+        return;
+    }
+
+    var userConfirmed = confirm('Delete all ' + count + ' events on this day?');
+
+    if (userConfirmed) {
+        calendarDeleteHistory.push(JSON.parse(JSON.stringify(events)));
+
+        // BUG: Same forward-iteration-with-splice bug as deleteSelectedTasks
+        // Some events will be skipped!
+        for (var i = 0; i < events.length; i++) {
+            if (events[i].date == dateStr) {
+                lastDeletedEvents.push(JSON.parse(JSON.stringify(events[i])));
+                events.splice(i, 1);
+                // BUG: i is NOT decremented, so the next event at index i is skipped
+            }
+        }
+
+        saveData();
+        renderCalendar();
+        renderEvents();
+        renderTasks();
+
+        // BAD: Re-open detail view which now shows nothing
+        showDayDetail(window._selectedDetailDay, window._selectedDetailMonth, window._selectedDetailYear, []);
+
+        showNotification('All events on this day deleted!', 'success');
+        console.log('Deleted all events on: ' + dateStr);
+    }
+}
+
+// Same as above but also closes the detail panel
+function deleteAndCloseDetail() {
+    // BAD: Entire function is copy-pasted from deleteAllEventsOnSelectedDay with one extra line
+    var dateStr = window._selectedDetailDateStr;
+
+    if (dateStr == null || dateStr == undefined || dateStr == '') {
+        showNotification('No day selected!', 'error');
+        return;
+    }
+
+    var count = 0;
+    for (var i = 0; i < events.length; i++) {
+        if (events[i].date == dateStr) {
+            count++;
+        }
+    }
+
+    if (count == 0) {
+        showNotification('No events to delete on this day!', 'warning');
+        return;
+    }
+
+    var userConfirmed = confirm('Delete all ' + count + ' events and close?');
+
+    if (userConfirmed) {
+        calendarDeleteHistory.push(JSON.parse(JSON.stringify(events)));
+
+        // BUG: Same forward-splice bug AGAIN
+        for (var i = 0; i < events.length; i++) {
+            if (events[i].date == dateStr) {
+                lastDeletedEvents.push(JSON.parse(JSON.stringify(events[i])));
+                events.splice(i, 1);
+            }
+        }
+
+        saveData();
+        renderCalendar();
+        renderEvents();
+        renderTasks();
+        closeDayDetail(); // The ONE line that's different from deleteAllEventsOnSelectedDay
+
+        showNotification('All events deleted and panel closed!', 'success');
+    }
+}
+
+// Delete ALL visible events in the current calendar month
+function deleteAllEventsFromCalendar() {
+    // BAD: Recalculate days in month by calling the buggy getDaysInMonth
+    var daysInMonth = getDaysInMonth(currentMonth, currentYear);
+
+    // BAD: Build list of all dates in current month by looping
+    var monthDates = [];
+    for (var d = 1; d <= daysInMonth; d++) {
+        monthDates.push(dateToString(currentYear, currentMonth, d));
+    }
+
+    // BAD: Now loop through ALL events and check against ALL dates
+    var eventsToDelete = [];
+    for (var i = 0; i < events.length; i++) {
+        for (var j = 0; j < monthDates.length; j++) {
+            if (events[i].date == monthDates[j]) {
+                eventsToDelete.push(events[i]);
+            }
+        }
+        // BAD: Also add recurring events - but this logic is DIFFERENT from renderCalendar
+        if (events[i].repeat == 'daily') {
+            eventsToDelete.push(events[i]);
+        }
+        if (events[i].repeat == 'weekly') {
+            eventsToDelete.push(events[i]);
+        }
+        if (events[i].repeat == 'monthly') {
+            eventsToDelete.push(events[i]);
+        }
+    }
+
+    // BUG: eventsToDelete may contain duplicates due to recurring logic
+    // BAD: No deduplication
+
+    if (eventsToDelete.length == 0) {
+        showNotification('No events found in this month!', 'warning');
+        return;
+    }
+
+    // BAD: Use the custom confirmation dialog instead of confirm() this time (inconsistent UI)
+    pendingDeleteAction = 'deleteAllMonth';
+    pendingDeleteEventIds = [];
+    for (var i = 0; i < eventsToDelete.length; i++) {
+        pendingDeleteEventIds.push(eventsToDelete[i].id);
+    }
+    // BUG: pendingDeleteEventIds may have duplicate IDs from recurring events
+
+    var monthNames = ['January', 'February', 'March', 'April', 'May', 'June',
+        'July', 'August', 'September', 'October', 'November', 'December'];
+    // BAD: monthNames array duplicated AGAIN
+
+    document.getElementById('confirm-delete-message').innerText =
+        'Are you sure you want to delete ' + eventsToDelete.length + ' events from ' + monthNames[currentMonth] + ' ' + currentYear + '?';
+    document.getElementById('calendar-delete-confirm').style.display = 'block';
+
+    console.log('Pending delete of ' + eventsToDelete.length + ' events');
+    console.log('Event IDs: ' + JSON.stringify(pendingDeleteEventIds));
+}
+
+// Delete events within a user-specified date range
+function deleteEventsByDateRange() {
+    // BAD: Using prompt() for date input
+    var startDate = prompt('Enter start date (YYYY-MM-DD):');
+    if (startDate == null || startDate == '') {
+        showNotification('Cancelled.', 'warning');
+        return;
+    }
+
+    var endDate = prompt('Enter end date (YYYY-MM-DD):');
+    if (endDate == null || endDate == '') {
+        showNotification('Cancelled.', 'warning');
+        return;
+    }
+
+    // BUG: No validation that startDate is before endDate
+    // BUG: No validation of date format at all
+    // BUG: String comparison of dates (same bug as everywhere else)
+
+    var eventsToDelete = [];
+    for (var i = 0; i < events.length; i++) {
+        // BUG: String comparison - "2024-2-5" >= "2024-10-1" is wrong
+        if (events[i].date >= startDate && events[i].date <= endDate) {
+            eventsToDelete.push(events[i]);
+        }
+    }
+
+    if (eventsToDelete.length == 0) {
+        showNotification('No events found in this date range!', 'warning');
+        return;
+    }
+
+    pendingDeleteAction = 'deleteByRange';
+    pendingDeleteEventIds = [];
+    for (var i = 0; i < eventsToDelete.length; i++) {
+        pendingDeleteEventIds.push(eventsToDelete[i].id);
+    }
+
+    document.getElementById('confirm-delete-message').innerText =
+        'Delete ' + eventsToDelete.length + ' events between ' + startDate + ' and ' + endDate + '?';
+    document.getElementById('calendar-delete-confirm').style.display = 'block';
+}
+
+// Delete all events in the past
+function deletePastEvents() {
+    var today = new Date().toISOString().split('T')[0];
+
+    var pastEvents = [];
+    for (var i = 0; i < events.length; i++) {
+        // BUG: String comparison of dates
+        if (events[i].date < today) {
+            pastEvents.push(events[i]);
+        }
+    }
+
+    if (pastEvents.length == 0) {
+        showNotification('No past events to delete!', 'warning');
+        return;
+    }
+
+    pendingDeleteAction = 'deletePast';
+    pendingDeleteEventIds = [];
+    for (var i = 0; i < pastEvents.length; i++) {
+        pendingDeleteEventIds.push(pastEvents[i].id);
+    }
+
+    document.getElementById('confirm-delete-message').innerText =
+        'Delete ' + pastEvents.length + ' past events?';
+    document.getElementById('calendar-delete-confirm').style.display = 'block';
+}
+
+// Delete events by type
+function deleteEventsByTypeFromCalendar() {
+    // BAD: Using prompt() for type selection
+    var type = prompt('Enter event type to delete (appointment/meeting/reminder/birthday):');
+
+    if (type == null || type == '') {
+        showNotification('Cancelled.', 'warning');
+        return;
+    }
+
+    // BAD: No validation that type is one of the valid options
+    // BUG: Case-sensitive comparison - "Meeting" won't match "meeting"
+
+    var typeEvents = [];
+    for (var i = 0; i < events.length; i++) {
+        if (events[i].type == type) {
+            typeEvents.push(events[i]);
+        }
+    }
+
+    if (typeEvents.length == 0) {
+        showNotification('No events of type "' + type + '" found!', 'warning');
+        return;
+    }
+
+    pendingDeleteAction = 'deleteByType';
+    pendingDeleteEventIds = [];
+    for (var i = 0; i < typeEvents.length; i++) {
+        pendingDeleteEventIds.push(typeEvents[i].id);
+    }
+
+    document.getElementById('confirm-delete-message').innerText =
+        'Delete ' + typeEvents.length + ' events of type "' + type + '"?';
+    document.getElementById('calendar-delete-confirm').style.display = 'block';
+}
+
+// Delete events matching a search term
+function deleteEventsBySearchFromCalendar() {
+    var searchInput = document.getElementById('calendar-delete-search');
+    var searchText = searchInput.value;
+
+    if (searchText == '' || searchText == null || searchText == undefined) {
+        showNotification('Please enter a search term!', 'error');
+        return;
+    }
+
+    var matchingEvents = [];
+    for (var i = 0; i < events.length; i++) {
+        // BAD: Only searches title, not description
+        // BAD: toLowerCase() called on every iteration
+        if (events[i].title.toLowerCase().indexOf(searchText.toLowerCase()) > -1) {
+            matchingEvents.push(events[i]);
+        }
+        // BAD: Also search description separately (another pass over strings)
+        if (events[i].description.toLowerCase().indexOf(searchText.toLowerCase()) > -1) {
+            // BUG: May add same event twice if it matches both title and description
+            matchingEvents.push(events[i]);
+        }
+    }
+
+    if (matchingEvents.length == 0) {
+        showNotification('No events matching "' + searchText + '" found!', 'warning');
+        return;
+    }
+
+    pendingDeleteAction = 'deleteBySearch';
+    pendingDeleteEventIds = [];
+    for (var i = 0; i < matchingEvents.length; i++) {
+        pendingDeleteEventIds.push(matchingEvents[i].id);
+    }
+    // BUG: pendingDeleteEventIds may have duplicate IDs
+
+    document.getElementById('confirm-delete-message').innerText =
+        'Delete ' + matchingEvents.length + ' events matching "' + searchText + '"?';
+    document.getElementById('calendar-delete-confirm').style.display = 'block';
+}
+
+// Actually perform the pending delete (called by the confirmation dialog)
+function confirmCalendarDelete() {
+    if (pendingDeleteEventIds.length == 0) {
+        showNotification('No events to delete!', 'error');
+        cancelCalendarDelete();
+        return;
+    }
+
+    isDeleteInProgress = true;
+    deleteConfirmationCount++;
+    deleteBatchSize = pendingDeleteEventIds.length;
+    deleteErrorCount = 0;
+
+    // BAD: Save entire state
+    calendarDeleteHistory.push(JSON.parse(JSON.stringify(events)));
+
+    // BAD: O(n*m) deletion - for each ID, loop through all events
+    var deletedCount = 0;
+    for (var i = 0; i < pendingDeleteEventIds.length; i++) {
+        var deleteId = pendingDeleteEventIds[i];
+        var found = false;
+
+        // BAD: Same find-and-splice pattern for EACH event to delete
+        for (var j = 0; j < events.length; j++) {
+            if (events[j].id == deleteId) {
+                lastDeletedEvents.push(JSON.parse(JSON.stringify(events[j])));
+                events.splice(j, 1);
+                deletedCount++;
+                found = true;
+                break;
+            }
+        }
+
+        if (!found) {
+            // BUG: May "not find" events due to duplicate IDs in pendingDeleteEventIds
+            // After first deletion, the duplicate ID won't find anything
+            deleteErrorCount++;
+            console.log('WARNING: Event with id ' + deleteId + ' not found during batch delete');
+        }
+    }
+
+    // BAD: Save to localStorage with excessive metadata
+    saveData();
+    localStorage.setItem('lastBatchDeleteCount', deletedCount);
+    localStorage.setItem('lastBatchDeleteErrors', deleteErrorCount);
+    localStorage.setItem('lastBatchDeleteAction', pendingDeleteAction);
+    localStorage.setItem('lastBatchDeleteTime', new Date().toString());
+    localStorage.setItem('totalDeleteConfirmations', deleteConfirmationCount);
+
+    // BAD: Clear the pending state
+    pendingDeleteAction = null;
+    pendingDeleteEventIds = [];
+    isDeleteInProgress = false;
+
+    // Hide confirmation dialog
+    document.getElementById('calendar-delete-confirm').style.display = 'none';
+
+    // BAD: Re-render EVERYTHING
+    renderCalendar();
+    renderEvents();
+    renderTasks(); // BAD: Why?
+    closeDayDetail();
+
+    showNotification('Deleted ' + deletedCount + ' events!' + (deleteErrorCount > 0 ? ' (' + deleteErrorCount + ' errors)' : ''), 'success');
+
+    console.log('Batch delete complete. Deleted: ' + deletedCount + ', Errors: ' + deleteErrorCount);
+    console.log('Action was: ' + pendingDeleteAction); // BUG: pendingDeleteAction was just set to null above, logs null
+    console.log('Events remaining: ' + events.length);
+}
+
+// Cancel the pending delete
+function cancelCalendarDelete() {
+    pendingDeleteAction = null;
+    pendingDeleteEventIds = [];
+    document.getElementById('calendar-delete-confirm').style.display = 'none';
+    showNotification('Delete cancelled.', 'warning');
+}
+
+// Undo the last calendar delete
+function undoCalendarDelete() {
+    if (calendarDeleteHistory.length > 0) {
+        // BAD: Restores entire events array from history
+        events = calendarDeleteHistory.pop();
+        lastDeletedEvents = []; // BAD: Clears ALL deleted events, not just the last batch
+        saveData();
+        renderCalendar();
+        renderEvents();
+        renderTasks();
+        showNotification('Calendar delete undone!', 'success');
+    } else {
+        showNotification('Nothing to undo!', 'warning');
+    }
+}
+
+// BAD: A "helper" that just wraps removeEvent with extra logging
+function deleteEventFromCalendarById(id) {
+    console.log('deleteEventFromCalendarById called with id: ' + id);
+    console.log('Total events before: ' + events.length);
+
+    // BAD: Instead of calling removeEvent(id), reimplements the same logic AGAIN
+    var idx = -1;
+    for (var i = 0; i < events.length; i++) {
+        if (events[i].id == id) {
+            idx = i;
+        }
+    }
+    if (idx > -1) {
+        calendarDeleteHistory.push(JSON.parse(JSON.stringify(events)));
+        lastDeletedEvents.push(JSON.parse(JSON.stringify(events[idx])));
+        events.splice(idx, 1);
+        saveData();
+        renderCalendar();
+        renderEvents();
+        showNotification('Event deleted!', 'success');
+    } else {
+        showNotification('Event not found!', 'error');
+    }
+
+    console.log('Total events after: ' + events.length);
+}
+
+// BAD: ANOTHER "helper" that does almost the same thing
+function quickDeleteEvent(id) {
+    // BAD: Doesn't show confirmation, doesn't save to history
+    for (var i = 0; i < events.length; i++) {
+        if (events[i].id == id) {
+            events.splice(i, 1);
+            saveData();
+            renderCalendar();
+            renderEvents();
+            return true;
+        }
+    }
+    return false;
+}
+
+// BAD: Keyboard shortcut for delete that conflicts with the existing one
+document.addEventListener('keydown', function(e) {
+    // BUG: This is a SECOND keydown listener (first one exists above)
+    // Both will fire on every keypress
+    if (e.key == 'Backspace' && e.ctrlKey) {
+        // BAD: Deletes last event in the array regardless of what's selected
+        if (events.length > 0) {
+            var lastEvent = events[events.length - 1];
+            deleteEventFromCalendarById(lastEvent.id);
+            console.log('Quick-deleted last event via keyboard: ' + lastEvent.title);
+        }
+    }
+});
+
+// BAD: Periodic cleanup that runs every 30 seconds
+setInterval(function() {
+    // BAD: Checks if calendarDeleteHistory is getting too big and trims it
+    if (calendarDeleteHistory.length > 50) {
+        calendarDeleteHistory = calendarDeleteHistory.slice(-10);
+        console.log('Trimmed calendar delete history to last 10 entries');
+    }
+    // BAD: Also log delete stats every 30 seconds
+    if (lastDeletedEvents.length > 0) {
+        console.log('Delete stats - History size: ' + calendarDeleteHistory.length +
+            ', Last deleted count: ' + lastDeletedEvents.length +
+            ', Confirmation count: ' + deleteConfirmationCount);
+    }
+}, 30000);
 
 // ============================================================
 // INITIALIZATION
