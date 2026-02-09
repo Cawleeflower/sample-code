@@ -1,0 +1,132 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>ToDo App</title>
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+    <div id="app">
+        <h1>My ToDo & Calendar App</h1>
+
+        <div id="tabs">
+            <button id="tab-todo" onclick="switchTab('todo')">Tasks</button>
+            <button id="tab-calendar" onclick="switchTab('calendar')">Calendar</button>
+            <button id="tab-events" onclick="switchTab('events')">Events</button>
+        </div>
+
+        <!-- Todo Section -->
+        <div id="todo-section" class="section">
+            <h2>Task List</h2>
+            <div id="task-input-area">
+                <input type="text" id="task-input" placeholder="Enter task...">
+                <select id="task-priority">
+                    <option value="low">Low</option>
+                    <option value="medium">Medium</option>
+                    <option value="high">High</option>
+                </select>
+                <select id="task-category">
+                    <option value="work">Work</option>
+                    <option value="personal">Personal</option>
+                    <option value="shopping">Shopping</option>
+                    <option value="health">Health</option>
+                </select>
+                <input type="date" id="task-due-date">
+                <button onclick="addTask()">Add Task</button>
+            </div>
+
+            <div id="filter-area">
+                <label>Filter: </label>
+                <select id="filter-status" onchange="renderTasks()">
+                    <option value="all">All</option>
+                    <option value="active">Active</option>
+                    <option value="completed">Completed</option>
+                </select>
+                <select id="filter-priority" onchange="renderTasks()">
+                    <option value="all">All Priorities</option>
+                    <option value="low">Low</option>
+                    <option value="medium">Medium</option>
+                    <option value="high">High</option>
+                </select>
+                <select id="filter-category" onchange="renderTasks()">
+                    <option value="all">All Categories</option>
+                    <option value="work">Work</option>
+                    <option value="personal">Personal</option>
+                    <option value="shopping">Shopping</option>
+                    <option value="health">Health</option>
+                </select>
+                <input type="text" id="search-input" placeholder="Search tasks..." oninput="renderTasks()">
+                <select id="sort-by" onchange="renderTasks()">
+                    <option value="date">Sort by Date</option>
+                    <option value="priority">Sort by Priority</option>
+                    <option value="name">Sort by Name</option>
+                </select>
+            </div>
+
+            <div id="task-stats">
+                <span id="total-tasks">Total: 0</span>
+                <span id="completed-tasks">Completed: 0</span>
+                <span id="pending-tasks">Pending: 0</span>
+                <span id="overdue-tasks">Overdue: 0</span>
+            </div>
+
+            <div id="task-list"></div>
+
+            <div id="bulk-actions">
+                <button onclick="selectAllTasks()">Select All</button>
+                <button onclick="deleteSelectedTasks()">Delete Selected</button>
+                <button onclick="completeSelectedTasks()">Complete Selected</button>
+                <button onclick="exportTasks()">Export Tasks</button>
+            </div>
+        </div>
+
+        <!-- Calendar Section -->
+        <div id="calendar-section" class="section" style="display:none">
+            <h2>Calendar</h2>
+            <div id="calendar-nav">
+                <button onclick="prevMonth()">&#9664; Prev</button>
+                <span id="calendar-month-year"></span>
+                <button onclick="nextMonth()">Next &#9654;</button>
+                <button onclick="goToToday()">Today</button>
+            </div>
+            <div id="calendar-grid"></div>
+            <div id="day-detail" style="display:none">
+                <h3 id="day-detail-title"></h3>
+                <div id="day-events-list"></div>
+                <button onclick="closeDayDetail()">Close</button>
+            </div>
+        </div>
+
+        <!-- Events Section -->
+        <div id="events-section" class="section" style="display:none">
+            <h2>Appointments & Events</h2>
+            <div id="event-input-area">
+                <input type="text" id="event-title" placeholder="Event title...">
+                <input type="text" id="event-description" placeholder="Description...">
+                <input type="date" id="event-date">
+                <input type="time" id="event-start-time">
+                <input type="time" id="event-end-time">
+                <select id="event-type">
+                    <option value="appointment">Appointment</option>
+                    <option value="meeting">Meeting</option>
+                    <option value="reminder">Reminder</option>
+                    <option value="birthday">Birthday</option>
+                </select>
+                <select id="event-repeat">
+                    <option value="none">No Repeat</option>
+                    <option value="daily">Daily</option>
+                    <option value="weekly">Weekly</option>
+                    <option value="monthly">Monthly</option>
+                    <option value="yearly">Yearly</option>
+                </select>
+                <input type="color" id="event-color" value="#3498db">
+                <button onclick="addEvent()">Add Event</button>
+            </div>
+            <div id="event-list"></div>
+        </div>
+    </div>
+
+    <div id="notification-area"></div>
+
+    <script src="app.js"></script>
+</body>
+</html>
